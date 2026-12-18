@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315222b'/%3E%3Crect x='7' y='9' width='18' height='4' rx='2' fill='%236f8a99'/%3E%3Crect x='7' y='15' width='8' height='4' rx='2' fill='%231d7a58'/%3E%3Crect x='7' y='21' width='13' height='4' rx='2' fill='%236f8a99'/%3E%3C/svg%3E">
+<style>
+:root {
+  --paper: #e9eef1; --surface: #f7f9fa; --ink: #15222b; --muted: #566874; --rule: #c9d4da;
+  --user-bg: #dbe5ea; --model: #6f8a99; --ok: #1d7a58; --err: #b3261e; --warn: #a96a08;
+  --risk: #c2410c; --focus: #0b5cab;
+  --serif: "Charter", "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", Palatino, "DejaVu Serif", Georgia, serif;
+  --sans: "Ubuntu", "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Ubuntu Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1a21; --surface: #15232c; --ink: #e4ecf0; --muted: #93a6b1; --rule: #26373f;
+    --user-bg: #1d313c; --model: #6f8fa1; --ok: #4cc29a; --err: #f2827a; --warn: #e0a84a;
+    --risk: #f08a5d; --focus: #7db7ee;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+button, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.bar, .transcript-inner, .composer-inner { width: 100%; max-width: 48rem; margin: 0 auto; }
+
+header { background: var(--surface); border-bottom: 1px solid var(--rule); }
+.bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .9rem; padding: .6rem 1rem; }
+.brand { font-weight: 600; font-size: 1rem; }
+.status { display: inline-flex; align-items: center; gap: .4rem; font-size: .8125rem; color: var(--muted);
+  padding: .15rem .6rem; border: 1px solid var(--rule); border-radius: 999px; max-width: 14rem; }
+.status span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--muted); }
+.status[data-state="up"] .dot { background: var(--ok); }
+.status[data-state="down"] .dot { background: var(--err); }
+.spacer { flex: 1; }
+.tokens { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.link { font-size: .875rem; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule); }
+.link:hover { text-decoration-color: currentColor; }
+
+.btn { font-size: .875rem; border-radius: 8px; padding: .4rem .85rem; border: 1px solid var(--rule);
+  background: transparent; cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--muted); }
+.btn.solid { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+main { flex: 1; overflow-y: auto; }
+.transcript-inner { padding: 1.5rem 1rem 2rem; display: flex; flex-direction: column; gap: 1.6rem; }
+
+.empty { margin-top: 9vh; max-width: 36rem; }
+.empty h1 { font: 600 1.75rem/1.2 var(--serif); margin: 0 0 .6rem; }
+.empty p { margin: 0 0 1.6rem; color: var(--muted); font-family: var(--serif); font-size: 1.0625rem; line-height: 1.6; }
+.empty code { font-family: var(--mono); font-size: .9em; color: var(--ink); overflow-wrap: anywhere; }
+.starters { border-bottom: 1px solid var(--rule); }
+.starter { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--rule);
+  padding: .85rem .15rem; font-size: 1rem; cursor: pointer; }
+.starter:hover { background: var(--surface); }
+
+.turn.user { align-self: flex-end; max-width: 85%; background: var(--user-bg); padding: .6rem .9rem;
+  border-radius: 12px 12px 3px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.turn.agent { min-width: 0; }
+
+.reply { font-family: var(--serif); font-size: 1.0625rem; line-height: 1.65; max-width: 42rem; overflow-wrap: anywhere; }
+.reply > :first-child { margin-top: 0; }
+.reply p { margin: .6em 0; }
+.reply h4 { font: 600 1.0625rem/1.3 var(--serif); margin: 1.2em 0 .3em; }
+.reply ul, .reply ol { margin: .5em 0; padding-left: 1.4em; }
+.reply code { font-family: var(--mono); font-size: .88em; background: var(--user-bg); padding: .05em .32em; border-radius: 4px; }
+.reply a { color: var(--focus); }
+.reply .none { color: var(--muted); font-style: italic; }
+.code { position: relative; margin: .8em 0; }
+.code pre { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+  overflow: auto; font: .875rem/1.5 var(--mono); }
+.code code { background: none; padding: 0; font-size: inherit; }
+.copy { position: absolute; top: .4rem; right: .4rem; font-size: .75rem; padding: .15rem .5rem; border-radius: 6px;
+  border: 1px solid var(--rule); background: var(--paper); cursor: pointer; }
+
+.tools { border-left: 2px solid var(--rule); margin: 0 0 1rem; padding-left: .8rem; max-width: 42rem; }
+.tools:empty { display: none; }
+.tool summary { display: grid; grid-template-columns: .55rem auto minmax(0, 1fr) auto auto .5rem; align-items: center;
+  gap: .55rem; padding: .22rem 0; cursor: pointer; list-style: none; font-size: .875rem; }
+.tool summary::-webkit-details-marker { display: none; }
+.tool summary::after { content: ""; width: .38rem; height: .38rem; border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); margin-top: -.15rem; }
+.tool[open] summary::after { transform: rotate(225deg); margin-top: .15rem; }
+.mark { width: .55rem; height: .55rem; border-radius: 2px; background: var(--ok); }
+.tool.error .mark, .tool.unknown .mark, .tool.denied .mark { background: var(--err); }
+.tool.declined .mark { background: var(--warn); }
+.tname { font-weight: 600; }
+.targs { color: var(--muted); font: .8125rem var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tstate, .tdur { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.tbody { padding: .2rem 0 .6rem 1.1rem; }
+.tlabel { font-size: .8125rem; color: var(--muted); margin: .4rem 0 .15rem; }
+.tbody pre { margin: 0; padding: .55rem .75rem; background: var(--surface); border: 1px solid var(--rule);
+  border-radius: 6px; font: .8125rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
+
+.timebar { display: flex; gap: 2px; height: 6px; max-width: 42rem; margin: 1rem 0 .45rem; }
+.seg { border-radius: 3px; min-width: 3px; background: var(--model); }
+.seg.tool { background: var(--ok); }
+.seg.tool.error, .seg.tool.unknown, .seg.tool.denied { background: var(--err); }
+.seg.tool.declined { background: var(--warn); }
+.meta { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.working { display: flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .875rem; }
+.pulse { width: .5rem; height: .5rem; border-radius: 50%; background: var(--model); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+
+.approval { max-width: 42rem; margin: .4rem 0 .9rem; padding: .75rem .9rem; background: var(--surface);
+  border: 1px solid var(--risk); border-left-width: 4px; border-radius: 8px; }
+.approval h3 { margin: 0 0 .3rem; font-size: .9375rem; }
+.approval pre { margin: .2rem 0 .75rem; font: .875rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.approval .lead { margin: 0 0 .4rem; font-size: .8125rem; color: var(--muted); }
+.chip { font-size: .8125rem; color: var(--muted); padding: .15rem .6rem; border: 1px solid var(--rule); border-radius: 999px; }
+.chip.ro { color: var(--ok); border-color: var(--ok); }
+.approval .row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.approval .note { margin-left: auto; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.error { max-width: 42rem; padding: .6rem .9rem; background: var(--surface); border-left: 4px solid var(--err);
+  border-radius: 0 8px 8px 0; }
+.error p { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+
+.composer { background: var(--surface); border-top: 1px solid var(--rule); }
+.composer-inner { padding: .75rem 1rem .6rem; }
+.box { display: flex; align-items: flex-end; gap: .5rem; padding: .35rem .35rem .35rem .8rem;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; }
+.box:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.box textarea { flex: 1; min-width: 0; max-height: 10rem; resize: none; border: 0; outline: 0; background: transparent; padding: .4rem 0; }
+.hint { margin: .4rem .2rem 0; font-size: .75rem; color: var(--muted); }
+
+@media (max-width: 520px) { .tokens { display: none; } .turn.user { max-width: 92%; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="bar">
+      <span class="brand">Local agent</span>
+      <span class="status" id="status" data-state="none" title="Model and Ollama status">
+        <span class="dot" aria-hidden="true"></span><span id="status-text">Checking Ollama</span>
+      </span>
+      <span class="chip" id="mode" hidden></span>
+      <span class="spacer"></span>
+      <span class="tokens" id="tokens" hidden></span>
+      <a class="link" href="http://127.0.0.1:3000" target="_blank" rel="noopener">Grafana</a>
+      <a class="link" href="/docs" target="_blank" rel="noopener">API docs</a>
+      <button class="btn" id="new-chat" type="button">New chat</button>
+    </div>
+  </header>
+
+  <main id="scroller">
+    <div class="transcript-inner" id="transcript" role="log" aria-live="polite" aria-label="Conversation"></div>
+  </main>
+
+  <div class="composer">
+    <div class="composer-inner">
+      <div class="box">
+        <textarea id="input" rows="1" maxlength="4000" aria-label="Message"
+          placeholder="Ask about this machine, your files or your metrics"></textarea>
+        <button class="btn solid" id="send" type="button">Send</button>
+      </div>
+      <p class="hint">Enter sends, Shift+Enter adds a line.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = n => Number(n || 0).toLocaleString();
+  const fmtMs = ms => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+  const clock = s => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
+
+  function el(tag, attrs = {}, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k === 'html') n.innerHTML = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) if (kid != null) n.append(kid);
+    return n;
+  }
+
+  // ---- minimal, safe markdown: everything is escaped before any tag is added ----
+  function inline(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
+  function renderMarkdown(src) {
+    const blocks = [];
+    src = String(src).replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+      blocks.push(code.replace(/\n$/, ''));
+      return `\n\u0000${blocks.length - 1}\u0000\n`;
+    });
+    const out = []; let list = null; let para = [];
+    const flushPara = () => { if (para.length) { out.push(`<p>${inline(para.join(' '))}</p>`); para = []; } };
+    const flushList = () => {
+      if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`); list = null; }
+    };
+    for (const line of src.split('\n')) {
+      const code = line.match(/^\u0000(\d+)\u0000$/);
+      if (code) {
+        flushPara(); flushList();
+        out.push(`<div class="code"><button class="copy" type="button">Copy</button><pre><code>${esc(blocks[+code[1]])}</code></pre></div>`);
+        continue;
+      }
+      const ul = line.match(/^\s*[-*]\s+(.*)$/), ol = line.match(/^\s*\d+[.)]\s+(.*)$/), h = line.match(/^#{1,4}\s+(.*)$/);
+      if (ul || ol) {
+        flushPara();
+        const tag = ul ? 'ul' : 'ol';
+        if (list && list.tag !== tag) flushList();
+        list = list || { tag, items: [] };
+        list.items.push((ul || ol)[1]);
+      } else if (h) { flushPara(); flushList(); out.push(`<h4>${inline(h[1])}</h4>`); }
+      else if (!line.trim()) { flushPara(); flushList(); }
+      else { flushList(); para.push(line.trim()); }
+    }
+    flushPara(); flushList();
+    return out.join('') || '<p class="none">The agent returned an empty reply.</p>';
+  }
+
+  // ---- state (kept in sessionStorage so a refresh keeps the conversation on screen) ----
+  const KEY = 'local-agent-ui-v1';
+  const fresh = () => ({ sessionId: null, turns: [], tokensIn: 0, tokensOut: 0 });
+  let state;
+  try { state = JSON.parse(sessionStorage.getItem(KEY)) || fresh(); } catch { state = fresh(); }
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
+  let busy = false;
+  let workdir = '';
+
+  const transcript = $('#transcript'), scroller = $('#scroller'), input = $('#input'), sendBtn = $('#send'), newBtn = $('#new-chat');
+
+  function scrollDown(force) {
+    const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
+    if (force || near) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  // ---- rendering ----
+  const argSummary = args => {
+    const v = Object.values(args || {})[0];
+    return v == null ? '' : String(v).replace(/\s+/g, ' ').slice(0, 90);
+  };
+
+  function toolEl(t) {
+    const stateText = { error: 'failed', declined: 'declined', denied: 'blocked by policy', unknown: 'unknown tool' }[t.status] || '';
+    return el('details', { class: `tool ${t.status}` },
+      el('summary', {},
+        el('span', { class: 'mark', 'aria-hidden': 'true' }),
+        el('span', { class: 'tname', text: t.name }),
+        el('span', { class: 'targs', text: argSummary(t.arguments) }),
+        el('span', { class: 'tstate', text: stateText }),
+        el('span', { class: 'tdur', text: fmtMs(t.duration_ms) })),
+      el('div', { class: 'tbody' },
+        el('div', { class: 'tlabel', text: 'Arguments' }),
+        el('pre', { text: JSON.stringify(t.arguments, null, 2) }),
+        t.output ? [el('div', { class: 'tlabel', text: 'Result' }), el('pre', { text: t.output })] : null));
+  }
+
+  function metaEl(m) {
+    const total = Math.max(m.duration_s * 1000, 1);
+    const toolMs = m.tool_calls.reduce((a, t) => a + t.duration_ms, 0);
+    const modelMs = Math.max(total - toolMs, 0);
+    const seg = (ms, cls, title) => el('span', { class: `seg ${cls}`, style: `flex:${Math.max(ms, 1)} 1 0`, title });
+    const bar = el('div', { class: 'timebar', role: 'img',
+      'aria-label': `Time split: model ${fmtMs(modelMs)}, tools ${fmtMs(toolMs)}` },
+      seg(modelMs, 'model', `Model ${fmtMs(modelMs)}`),
+      m.tool_calls.map(t => seg(t.duration_ms, `tool ${t.status}`, `${t.name} ${fmtMs(t.duration_ms)}`)));
+    const meta = el('div', { class: 'meta' },
+      el('span', { text: m.model }),
+      el('span', { text: `${m.steps} ${m.steps === 1 ? 'step' : 'steps'}` }),
+      el('span', { text: `${num(m.input_tokens)} tokens in, ${num(m.output_tokens)} out` }),
+      el('span', { text: `${fmtMs(total)} total, model ${fmtMs(modelMs)}, tools ${fmtMs(toolMs)}` }));
+    return [bar, meta];
+  }
+
+  function errorEl(message, retryText) {
+    return el('div', { class: 'error', role: 'alert' },
+      el('p', { text: message }),
+      retryText ? el('button', { class: 'btn', type: 'button', text: 'Retry', onclick: () => send(retryText) }) : null);
+  }
+
+  function userEl(turn) { return el('article', { class: 'turn user', text: turn.text }); }
+
+  function agentEl(turn) {
+    const root = el('article', { class: 'turn agent' });
+    if (turn.tools && turn.tools.length) root.append(el('div', { class: 'tools' }, turn.tools.map(toolEl)));
+    if (turn.error) root.append(errorEl(turn.error, turn.retryText));
+    else root.append(el('div', { class: 'reply', html: renderMarkdown(turn.reply) }));
+    if (turn.meta) root.append(...metaEl(turn.meta));
+    return root;
+  }
+
+  function renderEmpty() {
+    const starters = [
+      'How much disk and memory is free on this machine?',
+      'List the files in the working folder and tell me what they are.',
+      'How many tokens has the agent used in the last 24 hours?',
+      'Which Docker containers are running?',
+      'Detect the tech stack of the project in the working folder and write a Dockerfile for it.'
+    ];
+    const box = el('section', { class: 'empty', id: 'empty' },
+      el('h1', { text: 'What do you want to check?' }),
+      el('p', { id: 'empty-note' }),
+      el('div', { class: 'starters' }, starters.map(s => el('button', { class: 'starter', type: 'button', text: s, onclick: () => send(s) }))));
+    transcript.replaceChildren(box);
+    updateEmptyNote();
+  }
+  function updateEmptyNote() {
+    const note = $('#empty-note');
+    if (!note) return;
+    note.replaceChildren(
+      'The agent can read files in ',
+      el('code', { text: workdir || 'the working folder' }),
+      ', run read-only commands and query Prometheus. Anything riskier asks for your approval first.');
+  }
+
+  function renderAll() {
+    if (!state.turns.length) { renderEmpty(); } else {
+      transcript.replaceChildren(...state.turns.map(t => t.role === 'user' ? userEl(t) : agentEl(t)));
+    }
+    updateTokens();
+    scrollDown(true);
+  }
+
+  function updateTokens() {
+    const t = $('#tokens'), total = state.tokensIn + state.tokensOut;
+    t.hidden = total === 0;
+    t.textContent = `${num(total)} tokens this chat`;
+    t.title = `${num(state.tokensIn)} in, ${num(state.tokensOut)} out`;
+  }
+
+  // ---- live turn: tools appear as they finish, approvals can be answered in place ----
+  function liveTurn() {
+    const tools = el('div', { class: 'tools' });
+    const time = el('span', { text: '0 s' });
+    const working = el('div', { class: 'working', role: 'status' }, el('span', { class: 'pulse', 'aria-hidden': 'true' }), el('span', { text: 'Working' }), time);
+    const root = el('article', { class: 'turn agent live' }, tools, working);
+    const t0 = Date.now();
+    const timer = setInterval(() => { time.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+    return {
+      root,
+      addTool: t => { tools.append(toolEl(t)); scrollDown(); },
+      addApproval: a => { working.before(approvalEl(a)); scrollDown(true); },
+      stop: () => clearInterval(timer)
+    };
+  }
+
+  function approvalEl(a) {
+    let left = Math.round(a.timeout);
+    const note = el('span', { class: 'note', text: `Expires in ${clock(left)}` });
+    const decline = el('button', { class: 'btn', type: 'button', text: 'Decline' });
+    const approve = el('button', { class: 'btn solid', type: 'button', text: 'Approve' });
+    const row = el('div', { class: 'row' }, decline, approve, note);
+    const card = el('div', { class: 'approval', role: 'group', 'aria-label': 'Approval needed' },
+      el('h3', { text: 'Approval needed' }), el('p', { class: 'lead', text: 'Nothing happens until you approve. Read exactly what will run.' }),
+      el('pre', { text: a.message }), row);
+    const finish = text => { clearInterval(tick); row.replaceChildren(el('span', { class: 'note', style: 'margin-left:0', text })); };
+    const tick = setInterval(() => { left -= 1; if (left <= 0) finish('Expired, declined automatically.'); else note.textContent = `Expires in ${clock(left)}`; }, 1000);
+    const decide = async ok => {
+      decline.disabled = approve.disabled = true;
+      try {
+        const r = await fetch(`/approvals/${a.id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve: ok }) });
+        finish(r.ok ? (ok ? 'Approved' : 'Declined') : 'This request has already expired.');
+      } catch { finish('Could not reach the server.'); }
+    };
+    decline.addEventListener('click', () => decide(false));
+    approve.addEventListener('click', () => decide(true));
+    setTimeout(() => decline.focus({ preventScroll: true }), 0); // default focus is the safe choice
+    return card;
+  }
+
+  // ---- talking to the server ----
+  async function readEvents(res, onEvent) {
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        let name = 'message', data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event: ')) name = line.slice(7);
+          else if (line.startsWith('data: ')) data += line.slice(6);
+        }
+        if (data) onEvent(name, JSON.parse(data));
+      }
+    }
+  }
+  const detailText = (body, status) => {
+    const d = body && body.detail;
+    if (typeof d === 'string') return d;
+    if (Array.isArray(d)) return d.map(x => x.msg).join('; ');
+    return `The server returned an error (HTTP ${status}).`;
+  };
+
+  function setBusy(v) {
+    busy = v; sendBtn.disabled = v; input.disabled = v; newBtn.disabled = v;
+    if (!v) input.focus({ preventScroll: true });
+  }
+
+  async function send(text) {
+    text = (text || '').trim();
+    if (!text || busy) return;
+    setBusy(true);
+    if (!state.turns.length) transcript.replaceChildren();
+    const userTurn = { role: 'user', text };
+    state.turns.push(userTurn);
+    transcript.append(userEl(userTurn));
+    const live = liveTurn();
+    transcript.append(live.root);
+    scrollDown(true);
+
+    const turn = { role: 'agent', tools: [], reply: '', meta: null, error: null, retryText: text };
+    let finished = false;
+    try {
+      const res = await fetch('/chat/stream', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: text, session_id: state.sessionId }) });
+      if (res.status === 401) throw new Error('This page is locked or its session expired. Open the link printed in the terminal where the server runs (it ends in /?token=...).');
+      if (!res.ok) throw new Error(detailText(await res.json().catch(() => ({})), res.status));
+      await readEvents(res, (name, data) => {
+        if (name === 'session') state.sessionId = data.session_id;
+        else if (name === 'tool') live.addTool(data);
+        else if (name === 'approval') live.addApproval(data);
+        else if (name === 'done') {
+          finished = true; Object.assign(turn, { reply: data.reply, tools: data.tool_calls, meta: data });
+          state.tokensIn += data.input_tokens; state.tokensOut += data.output_tokens;
+        } else if (name === 'error') { finished = true; turn.error = data.detail; }
+      });
+      if (!finished) turn.error = 'The connection closed before the agent finished. Check the server log.';
+    } catch (e) {
+      turn.error = e instanceof TypeError
+        ? 'Cannot reach the agent server. Is uvicorn agent.server:app still running?'
+        : (e.message || String(e));
+    }
+    live.stop();
+    state.turns.push(turn);
+    live.root.replaceWith(agentEl(turn));
+    save(); updateTokens(); scrollDown(true);
+    setBusy(false);
+  }
+
+  // ---- header status ----
+  async function pollHealth() {
+    const box = $('#status'), text = $('#status-text');
+    try {
+      const r = await fetch('/health');
+      if (r.status === 401) { box.dataset.state = 'down'; text.textContent = 'Locked: use the link from the terminal'; return; }
+      const h = await r.json();
+      const mode = $('#mode'); mode.hidden = false;
+      mode.textContent = { readonly: 'Read-only', strict: 'Asks before everything' }[h.mode] || 'Asks before changes';
+      mode.classList.toggle('ro', h.mode === 'readonly');
+      workdir = h.workdir || workdir; updateEmptyNote();
+      if (!h.ollama) { box.dataset.state = 'down'; text.textContent = 'Ollama offline'; }
+      else if (!h.model) { box.dataset.state = 'down'; text.textContent = 'No model installed'; }
+      else { box.dataset.state = 'up'; text.textContent = h.model; }
+    } catch { box.dataset.state = 'down'; text.textContent = 'Server unreachable'; }
+  }
+
+  // ---- wiring ----
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };
+  input.addEventListener('input', grow);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
+  });
+  function doSend() { const t = input.value; input.value = ''; grow(); send(t); }
+  sendBtn.addEventListener('click', doSend);
+  newBtn.addEventListener('click', () => {
+    if (busy) return;
+    if (state.sessionId) fetch(`/sessions/${state.sessionId}`, { method: 'DELETE' }).catch(() => {});
+    state = fresh(); save(); renderAll(); input.focus();
+  });
+  transcript.addEventListener('click', e => {
+    const b = e.target.closest('.copy');
+    if (!b) return;
+    const text = b.parentElement.querySelector('code').textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); })
+      .catch(() => { b.textContent = 'Press Ctrl+C'; const r = document.createRange(); r.selectNodeContents(b.parentElement.querySelector('code')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  });
+
+  renderAll();
+  pollHealth(); setInterval(pollHealth, 8000);
+  input.focus();
+  window.__agentUI = { send };  // handy for tests and debugging
+})();
+</script>
+</body>
+</html>

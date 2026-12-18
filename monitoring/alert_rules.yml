@@ -1,0 +1,74 @@
+groups:
+  - name: llm-agent
+    rules:
+      - alert: AgentDown
+        expr: up{job="agent"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Agent metrics endpoint is down"
+          description: "Prometheus cannot scrape the agent on localhost:8001. Is `uvicorn agent.server:app` (or the CLI) running?"
+
+      - alert: OllamaDown
+        expr: agent_ollama_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Ollama is not responding"
+          description: "Check: systemctl status ollama"
+
+      - alert: HighLLMErrorRate
+        expr: |
+          sum(rate(llm_requests_total{status="error"}[5m]))
+            / clamp_min(sum(rate(llm_requests_total[5m])), 1e-9) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 10% of LLM calls are failing"
+
+      - alert: SlowLLMResponses
+        expr: |
+          histogram_quantile(0.95, sum by (le, model) (rate(llm_request_duration_seconds_bucket[5m]))) > 120
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "p95 LLM latency above 2 minutes for {{ $labels.model }}"
+          description: "The model may be swapping to CPU/disk. Check `ollama ps` and host memory."
+
+      - alert: TokenUsageSpike
+        expr: |
+          sum(rate(llm_tokens_total[5m])) > 20
+            and sum(rate(llm_tokens_total[5m])) > 3 * sum(rate(llm_tokens_total[1h] offset 5m))
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Token throughput is 3x its recent baseline"
+          description: "Could be a runaway agent loop or a prompt change. Look at agent_steps_per_run and agent_tool_calls_total."
+
+      - alert: ToolFailures
+        expr: sum by (tool) (increase(agent_tool_calls_total{status="error"}[15m])) > 5
+        labels: {severity: warning}
+        annotations:
+          summary: "Tool {{ $labels.tool }} failed more than 5 times in 15 minutes"
+
+      - alert: AgentActionBlocked
+        expr: sum by (tool) (increase(agent_tool_calls_total{status="denied"}[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The security policy blocked the agent from using {{ $labels.tool }}"
+          description: "The model tried something forbidden (sudo, credential files, system paths...). Check /audit; if you did not ask for it, suspect prompt injection in a file or command output."
+
+      - alert: AgentHittingStepLimit
+        expr: increase(agent_runs_total{status="max_steps"}[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "Agent runs keep hitting the tool-step limit (possible loop)"
+
+  - name: host
+    rules:
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 10% memory available (large models need headroom)"

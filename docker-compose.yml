@@ -1,0 +1,71 @@
+# Monitoring stack, plus the agent as an optional service (profile "agent").
+# By default the agent runs on the host (so its tools can see your machine); enable the
+# container with: docker compose --profile agent up -d --build
+# Everything uses the host network so all targets are `localhost`.
+# All ports are bound to 127.0.0.1 only. Linux only (host networking).
+services:
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:9100
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  agent:
+    profiles: ["agent"]
+    build: .
+    network_mode: host            # reaches Ollama on localhost:11434; Prometheus scrapes localhost:8001
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"   # match your host user so the mounted folders are writable
+    environment:
+      HOME: /tmp
+      AGENT_TOKEN: ${AGENT_TOKEN:-}     # set it in .env for a stable login link (see .env.example)
+      AGENT_MODE: ${AGENT_MODE:-ask}    # readonly | ask | strict
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+    volumes:
+      - ./workspace:/workspace    # the only host folder the agent can see
+      - ./audit:/audit            # audit log of every action, kept out of the agent's reach
+      - ./knowledge:/knowledge:ro # Dockerfile example library (fill it with: python -m agent.knowledge fetch)
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

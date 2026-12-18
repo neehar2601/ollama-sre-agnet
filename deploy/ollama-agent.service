@@ -1,0 +1,52 @@
+# Hardened systemd unit for the agent. TEMPLATE: not tested on a real system, so verify with
+#   systemd-analyze security ollama-agent
+# Copy to /etc/systemd/system/, adjust the paths, then: sudo systemctl daemon-reload && sudo systemctl enable --now ollama-agent
+# Create the account and folders first (see README, "Strongest option").
+[Unit]
+Description=Local Ollama agent (sandboxed)
+After=network.target ollama.service
+
+[Service]
+Type=simple
+User=agent
+Group=agent
+# The only folder the agent can read or write. Put the files you want it to work on here.
+WorkingDirectory=/srv/agent-work
+Environment=AGENT_WORKDIR=/srv/agent-work
+Environment=AGENT_AUDIT_LOG=/var/lib/ollama-agent/audit.jsonl
+Environment=AGENT_PUBLIC_URL=http://127.0.0.1:8000
+EnvironmentFile=/etc/ollama-agent.env
+ExecStart=/opt/ollama-agent/.venv/bin/uvicorn agent.server:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+
+# --- sandbox ---
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/agent-work /var/lib/ollama-agent
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+UMask=0027
+# Only local sockets and IP (Ollama, Prometheus, the browser).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# --- resource limits ---
+MemoryMax=2G
+TasksMax=200
+CPUQuota=200%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alert_rules.yml
+
+# Everything runs on the host network, so all targets are plain localhost ports.
+scrape_configs:
+  - job_name: agent          # the Python agent (metrics server, default 127.0.0.1:8001)
+    static_configs:
+      - targets: ["localhost:8001"]
+  - job_name: node           # host CPU / memory / disk
+    static_configs:
+      - targets: ["localhost:9100"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
